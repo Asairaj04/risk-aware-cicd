@@ -13,6 +13,8 @@ import Workflows from "./pages/Workflows";
 import FailureDiagnosis from "./pages/FailureDiagnosis";
 import History from "./pages/History";
 import DependencyManagement from "./pages/DependencyManagement";
+import GettingStarted from "./pages/GettingStarted";
+
 import "./App.css";
 
 export default function App() {
@@ -23,6 +25,7 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
+        
           <Route index element={<Dashboard />} />
 
           <Route path="repositories" element={<Repositories />} />
@@ -62,6 +65,12 @@ export default function App() {
            path="/history" 
           element={<History />} 
           />
+
+          <Route
+            path="/getting-started"
+            element={<GettingStarted />}
+          />
+
 
 
         </Route>

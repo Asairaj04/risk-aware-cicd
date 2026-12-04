@@ -12,6 +12,7 @@ import {
   History,
   Link2,
 } from "lucide-react";
+
 import { useAuth } from "../context/AuthContext";
 import api from "../api/api";
 
@@ -24,7 +25,8 @@ const features = [
   },
   {
     title: "Pull-request analysis",
-    description: "Inspect pull requests, changed files, additions, and deletions.",
+    description:
+      "Inspect pull requests, changed files, additions, and deletions.",
     path: "/pull-requests",
     icon: GitPullRequest,
   },
@@ -54,7 +56,8 @@ const features = [
   },
   {
     title: "Dependency management",
-    description: "Define prerequisite relationships between pull requests.",
+    description:
+      "Define prerequisite relationships between pull requests.",
     path: "/dependencies",
     icon: Link2,
   },
@@ -75,7 +78,11 @@ const emptySummary = {
 };
 
 /*
- * Handle common API response shapes.
+ * Support common API response structures:
+ * - [...]
+ * - { repositories: [...] }
+ * - { data: [...] }
+ * - { data: { repositories: [...] } }
  */
 function extractArray(data, keys = []) {
   const candidates = [data, data?.data];
@@ -108,12 +115,18 @@ function getRiskLevel(pr) {
 }
 
 function isFailedRun(run) {
-  const conclusion = String(run?.conclusion ?? "").toLowerCase();
-  const status = String(run?.status ?? "").toLowerCase();
+  const conclusion = String(
+    run?.conclusion ?? ""
+  ).toLowerCase();
+
+  const status = String(
+    run?.status ?? ""
+  ).toLowerCase();
 
   return (
-    ["failure", "timed_out", "startup_failure"].includes(conclusion) ||
-    status === "failed"
+    ["failure", "timed_out", "startup_failure"].includes(
+      conclusion
+    ) || status === "failed"
   );
 }
 
@@ -121,6 +134,7 @@ export default function Dashboard() {
   const { user } = useAuth();
 
   const [summary, setSummary] = useState(emptySummary);
+  const [allPullRequests, setAllPullRequests] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [partialWarning, setPartialWarning] = useState("");
@@ -135,17 +149,22 @@ export default function Dashboard() {
       setPartialWarning("");
 
       try {
-        const repositoryResponse = await api.get("/api/repositories");
+        // 1. Load connected repositories.
+        const repositoryResponse = await api.get(
+          "/api/repositories"
+        );
 
         const repositories = extractArray(
           repositoryResponse.data,
-          ["repositories", "repos"]
+          ["repositories", "repos", "items"]
         );
 
         if (cancelled) return;
 
+        // Reset the dashboard when there are no repositories.
         if (repositories.length === 0) {
           setSummary(emptySummary);
+          setAllPullRequests([]);
           return;
         }
 
@@ -156,12 +175,18 @@ export default function Dashboard() {
         let highRiskPRs = 0;
 
         /*
-         * Load pull requests and workflows for each repository.
-         * One failed endpoint will not prevent the other from loading.
+         * 2. Fetch pull requests and workflow data.
+         * Promise.allSettled allows one failed API request
+         * without preventing the other request from succeeding.
          */
         const repositoryResults = await Promise.all(
           repositories.map(async (repository) => {
-            if (!repository.id) {
+            const repositoryId =
+              repository?.id ??
+              repository?.repository_id ??
+              repository?.repositoryId;
+
+            if (!repositoryId) {
               return {
                 pullRequests: [],
                 workflows: [],
@@ -171,10 +196,13 @@ export default function Dashboard() {
 
             const results = await Promise.allSettled([
               api.get(
-                `/api/repositories/${repository.id}/pull-requests?state=all`
+                `/api/repositories/${repositoryId}/pull-requests`,
+                {
+                  params: { state: "all" },
+                }
               ),
               api.get(
-                `/api/repositories/${repository.id}/workflows`
+                `/api/repositories/${repositoryId}/workflows`
               ),
             ]);
 
@@ -182,22 +210,42 @@ export default function Dashboard() {
             let workflows = [];
             let failures = 0;
 
+            // Pull requests.
             if (results[0].status === "fulfilled") {
               pullRequests = extractArray(
                 results[0].value.data,
-                ["pullRequests", "pull_requests", "items"]
+                [
+                  "pullRequests",
+                  "pull_requests",
+                  "items",
+                ]
               );
             } else {
               failures += 1;
+              console.error(
+                `Unable to load pull requests for repository ${repositoryId}:`,
+                results[0].reason
+              );
             }
 
+            // Workflow data.
             if (results[1].status === "fulfilled") {
               workflows = extractArray(
                 results[1].value.data,
-                ["workflows", "workflowRuns", "workflow_runs", "runs", "items"]
+                [
+                  "workflows",
+                  "workflowRuns",
+                  "workflow_runs",
+                  "runs",
+                  "items",
+                ]
               );
             } else {
               failures += 1;
+              console.error(
+                `Unable to load workflows for repository ${repositoryId}:`,
+                results[1].reason
+              );
             }
 
             return {
@@ -208,6 +256,17 @@ export default function Dashboard() {
           })
         );
 
+        if (cancelled) return;
+
+        // 3. Combine pull requests from all repositories.
+        const combinedPullRequests =
+          repositoryResults.flatMap(
+            (result) => result.pullRequests
+          );
+
+        setAllPullRequests(combinedPullRequests);
+
+        // 4. Calculate dashboard statistics.
         for (const result of repositoryResults) {
           failedRequests += result.failedRequests;
 
@@ -223,8 +282,7 @@ export default function Dashboard() {
           ).length;
         }
 
-        if (cancelled) return;
-
+        // 5. Save the calculated summary.
         setSummary({
           repositories: repositories.length,
           pullRequests: totalPullRequests,
@@ -233,6 +291,7 @@ export default function Dashboard() {
           highRiskPRs,
         });
 
+        // 6. Inform the user when some data was unavailable.
         if (failedRequests > 0) {
           setPartialWarning(
             "Some repository data could not be loaded. Check the backend and API responses."
@@ -289,9 +348,12 @@ export default function Dashboard() {
 
   return (
     <div className="dashboard-page">
+      {/* Welcome section */}
       <section className="welcome-panel">
         <div>
-          <p className="eyebrow">RISK-AWARE DEVELOPMENT</p>
+          <p className="eyebrow">
+            RISK-AWARE DEVELOPMENT
+          </p>
 
           <h2>
             Welcome, {user?.name || "Developer"}.
@@ -301,8 +363,8 @@ export default function Dashboard() {
 
           <p>
             Inspect pull requests, investigate CI/CD failures,
-            evaluate risk, and prioritize validation while respecting
-            dependencies.
+            evaluate risk, and prioritize validation while
+            respecting dependencies.
           </p>
 
           <Link
@@ -313,11 +375,15 @@ export default function Dashboard() {
           </Link>
         </div>
 
-        <div className="welcome-graphic" aria-hidden="true">
+        <div
+          className="welcome-graphic"
+          aria-hidden="true"
+        >
           <GitBranch size={76} strokeWidth={1.2} />
         </div>
       </section>
 
+      {/* Workspace overview */}
       <section className="page-section">
         <div className="section-heading">
           <div>
@@ -328,7 +394,9 @@ export default function Dashboard() {
           <button
             type="button"
             className="dashboard-refresh"
-            onClick={() => setRefreshKey((value) => value + 1)}
+            onClick={() =>
+              setRefreshKey((value) => value + 1)
+            }
             disabled={loading}
           >
             {loading ? "Loading..." : "Refresh"}
@@ -336,7 +404,10 @@ export default function Dashboard() {
         </div>
 
         {error && (
-          <p className="dashboard-message dashboard-error" role="alert">
+          <p
+            className="dashboard-message dashboard-error"
+            role="alert"
+          >
             {error}
           </p>
         )}
@@ -350,9 +421,13 @@ export default function Dashboard() {
           </p>
         )}
 
+        {/* Statistic cards */}
         <div className="dashboard-stats">
           {stats.map(({ label, value, icon: Icon }) => (
-            <article className="dashboard-stat-card" key={label}>
+            <article
+              className="dashboard-stat-card"
+              key={label}
+            >
               <div className="dashboard-stat-top">
                 <span>{label}</span>
                 <Icon size={20} />
@@ -365,6 +440,9 @@ export default function Dashboard() {
           ))}
         </div>
 
+        {/* Graph 1: Pull Request Status */}
+        
+
         {!loading &&
           !error &&
           summary.repositories === 0 && (
@@ -375,6 +453,7 @@ export default function Dashboard() {
           )}
       </section>
 
+      {/* Workspace modules */}
       <section className="page-section">
         <div className="section-heading">
           <div>

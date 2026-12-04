@@ -1,4 +1,6 @@
 import { NavLink } from "react-router-dom";
+import { CircleHelp } from "lucide-react";
+
 import {
   Activity,
   GitBranch,
@@ -21,6 +23,8 @@ const navigation = [
   { label: "Recommended Order", path: "/sequencing", icon: Route },
   { label: "Dependency Management", path: "/dependencies", icon: GitBranch },
   { label: "Analysis History", path: "/history", icon: History },
+  { label: "Pre-check & Learn",path: "/getting-started", icon: CircleHelp},
+  
 ];
 
 export default function Sidebar({ isOpen, onClose }) {
@@ -67,13 +71,7 @@ export default function Sidebar({ isOpen, onClose }) {
           ))}
         </nav>
 
-        <div className="sidebar-bottom">
-          <span className="status-dot" />
-          <div>
-            <strong>Analysis workspace</strong>
-            <p>Read-only GitHub integration</p>
-          </div>
-        </div>
+       
       </aside>
     </>
   );

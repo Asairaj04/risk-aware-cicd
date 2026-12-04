@@ -352,7 +352,7 @@ export default function FailureDiagnosis() {
           </button>
 
           <button
-            className="primary-button"
+            className="faild-primary-button"
             onClick={handleDiagnose}
             disabled={!repositoryId || !githubRunId || analyzing}
           >
